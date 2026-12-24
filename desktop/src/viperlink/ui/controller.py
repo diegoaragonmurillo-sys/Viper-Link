@@ -98,6 +98,8 @@ class DesktopServerController:
             build_qr_uri(ip=ip, port=port, token=session_token)
 
         loop = asyncio.new_event_loop()
+        loop_ready = threading.Event()
+        loop.call_soon(loop_ready.set)
         thread = threading.Thread(
             target=self._run_loop,
             args=(loop,),
@@ -105,6 +107,7 @@ class DesktopServerController:
             daemon=True,
         )
         thread.start()
+        loop_ready.wait(timeout=2.0)
 
         server = WebSocketStreamServer(
             capturer=self._capturer,
@@ -121,8 +124,19 @@ class DesktopServerController:
             future = asyncio.run_coroutine_threadsafe(server.start(), loop)
             future.result(timeout=5.0)
         except Exception:
-            loop.call_soon_threadsafe(loop.stop)
+            if not loop.is_closed():
+                try:
+                    stop_future = asyncio.run_coroutine_threadsafe(server.stop(), loop)
+                    stop_future.result(timeout=2.0)
+                except Exception:
+                    pass
+                loop.call_soon_threadsafe(loop.stop)
             thread.join(timeout=2.0)
+            with self._lock:
+                self._loop = None
+                self._thread = None
+                self._server = None
+                self._session = None
             raise
 
         actual_port = server.actual_port

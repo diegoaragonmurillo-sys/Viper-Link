@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import tkinter as tk
+from tkinter import ttk
+from unittest.mock import patch
 
 from websockets.asyncio.client import connect
 
@@ -20,6 +22,7 @@ from viperlink.transport.base import StreamStatus
 from viperlink.ui.app_window import ViperLinkApp
 from viperlink.ui.controller import DesktopServerController
 from viperlink.ui.qr_render import generate_qr_pil_image
+from viperlink.ui.theme import BG_ELEVATED, TEXT_PRIMARY
 
 
 class FakeScreenCapturer(ScreenCapturer):
@@ -147,5 +150,126 @@ def test_tkinter_app_and_live_indicator_smoke_macos() -> None:
         )
         root.update_idletasks()
         assert app._indicator.is_visible is False
+    finally:
+        app.on_close()
+
+
+def test_start_server_from_mainloop_callback_succeeds_without_deadlock() -> None:
+    """Regression test: clicking Start inside mainloop must not deadlock macOS Tk."""
+    results: dict[str, object] = {}
+    with patch(
+        "viperlink.ui.app_window.has_macos_screen_recording_permission",
+        return_value=True,
+    ):
+        root = tk.Tk()
+        app = ViperLinkApp(
+            root,
+            capturer=FakeScreenCapturer(),
+            encoder=JpegFrameEncoder(),
+            default_port=0,
+            default_quality="medium",
+        )
+        app._ip_var.set("127.0.0.1")
+
+        def trigger_start() -> None:
+            app._start_server()
+            results["error"] = app._error_var.get()
+            results["running"] = app._controller.is_running
+            results["has_session"] = app._current_session is not None
+            results["has_qr"] = app._qr_photo is not None
+            results["token_display"] = app._token_var.get()
+            results["badge"] = app._status_badge_var.get()
+            app._stop_server()
+            results["badge_after_stop"] = app._status_badge_var.get()
+            app.on_close()
+
+        root.after(50, trigger_start)
+        root.mainloop()
+
+    assert results["error"] == ""
+    assert results["running"] is True
+    assert results["has_session"] is True
+    assert results["has_qr"] is True
+    assert results["token_display"] != "—"
+    assert results["badge"] == "ESPERANDO CELULAR"
+    assert results["badge_after_stop"] == "DETENIDO"
+
+
+def test_start_server_failure_shows_exception_type_and_keeps_coherent_state() -> None:
+    """Failures with empty or populated exception messages show type and stay DETENIDO."""
+    results: list[dict[str, object]] = []
+    with patch(
+        "viperlink.ui.app_window.has_macos_screen_recording_permission",
+        return_value=True,
+    ):
+        root = tk.Tk()
+        app = ViperLinkApp(
+            root,
+            capturer=FakeScreenCapturer(),
+            encoder=JpegFrameEncoder(),
+            default_port=8765,
+            default_quality="medium",
+        )
+
+        def run_case(exc: BaseException, next_fn: object) -> None:
+            with patch.object(app._controller, "start", side_effect=exc):
+                # Simulate a stale background status that must be discarded on failure.
+                app._on_status_from_bg(
+                    StreamStatus(True, False, None, "medium", 0.0, 0, None)
+                )
+                app._start_server()
+
+            def check_later() -> None:
+                results.append(
+                    {
+                        "error": app._error_var.get(),
+                        "badge": app._status_badge_var.get(),
+                        "running": app._controller.is_running,
+                        "session": app._current_session,
+                        "indicator_visible": app._indicator.is_visible,
+                    }
+                )
+                if callable(next_fn):
+                    next_fn()
+
+            root.after(220, check_later)
+
+        def case_two() -> None:
+            run_case(OSError("Address already in use"), app.on_close)
+
+        root.after(50, lambda: run_case(TimeoutError(), case_two))
+        root.mainloop()
+
+    assert len(results) == 2
+    assert "TimeoutError" in str(results[0]["error"])
+    assert results[0]["badge"] == "DETENIDO"
+    assert results[0]["running"] is False
+    assert results[0]["session"] is None
+    assert results[0]["indicator_visible"] is False
+
+    assert "OSError: Address already in use" in str(results[1]["error"])
+    assert results[1]["badge"] == "DETENIDO"
+    assert results[1]["running"] is False
+    assert results[1]["session"] is None
+    assert results[1]["indicator_visible"] is False
+
+
+def test_combobox_readonly_style_has_dark_high_contrast() -> None:
+    root = tk.Tk()
+    app = ViperLinkApp(
+        root,
+        capturer=FakeScreenCapturer(),
+        encoder=JpegFrameEncoder(),
+    )
+    try:
+        style = ttk.Style(root)
+        assert (
+            style.lookup("Viper.TCombobox", "fieldbackground", state=("readonly",))
+            == BG_ELEVATED
+        )
+        assert (
+            style.lookup("Viper.TCombobox", "foreground", state=("readonly",))
+            == TEXT_PRIMARY
+        )
     finally:
         app.on_close()

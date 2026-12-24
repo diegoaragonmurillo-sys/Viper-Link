@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
 
@@ -56,6 +57,13 @@ MACOS_SCREEN_RECORDING_URL = (
 QR_SIZE_PX = 220
 
 
+def _format_exception(exc: BaseException) -> str:
+    """Return exception type plus message when available (never blank)."""
+    exc_type = type(exc).__name__
+    detail = str(exc).strip()
+    return f"{exc_type}: {detail}" if detail else exc_type
+
+
 def open_macos_screen_recording_settings() -> None:
     """Open macOS System Settings directly on Screen Recording privacy pane."""
     if sys.platform != "darwin":
@@ -101,6 +109,8 @@ class ViperLinkApp:
         self._monitors: list[MonitorInfo] = []
         self._poll_after_id: str | None = None
         self._closed = False
+        self._status_lock = threading.Lock()
+        self._pending_status: StreamStatus | None = None
 
         self._ip_var = tk.StringVar(value=get_preferred_lan_ip())
         self._port_var = tk.StringVar(value=str(default_port))
@@ -141,8 +151,47 @@ class ViperLinkApp:
             background=BG_ELEVATED,
             foreground=TEXT_PRIMARY,
             bordercolor=BORDER_SUBTLE,
+            lightcolor=BG_ELEVATED,
+            darkcolor=BG_ELEVATED,
             arrowcolor=NEON_CYAN,
+            selectbackground=BG_ELEVATED,
+            selectforeground=TEXT_PRIMARY,
+            padding=4,
         )
+        style.map(
+            "Viper.TCombobox",
+            fieldbackground=[
+                ("disabled", BG_SURFACE),
+                ("readonly", BG_ELEVATED),
+                ("!disabled", BG_ELEVATED),
+            ],
+            background=[
+                ("disabled", BG_SURFACE),
+                ("active", "#212C3C"),
+                ("readonly", BG_ELEVATED),
+            ],
+            foreground=[
+                ("disabled", TEXT_SECONDARY),
+                ("readonly", TEXT_PRIMARY),
+                ("!disabled", TEXT_PRIMARY),
+            ],
+            selectbackground=[
+                ("readonly", BG_ELEVATED),
+                ("!disabled", BG_ELEVATED),
+            ],
+            selectforeground=[
+                ("readonly", TEXT_PRIMARY),
+                ("!disabled", TEXT_PRIMARY),
+            ],
+            arrowcolor=[
+                ("disabled", TEXT_MUTED),
+                ("!disabled", NEON_CYAN),
+            ],
+        )
+        self.root.option_add("*TCombobox*Listbox.background", BG_ELEVATED)
+        self.root.option_add("*TCombobox*Listbox.foreground", TEXT_PRIMARY)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", "#0D2C24")
+        self.root.option_add("*TCombobox*Listbox.selectForeground", NEON_GREEN)
 
     def _build_layout(self) -> None:
         container = tk.Frame(self.root, bg=BG_MAIN, padx=22, pady=18)
@@ -675,7 +724,11 @@ class ViperLinkApp:
                 monitor_index=self._selected_monitor_index(),
             )
         except Exception as exc:
-            self._error_var.set(f"No se pudo iniciar el servidor: {exc}")
+            with self._status_lock:
+                self._pending_status = None
+            self._controller.stop()
+            self._reset_stopped_ui()
+            self._error_var.set(f"No se pudo iniciar el servidor ({_format_exception(exc)})")
             return
 
         self._current_session = session
@@ -693,8 +746,8 @@ class ViperLinkApp:
         self._port_entry.configure(state="disabled")
         self.apply_status(self._controller.get_status())
 
-    def _stop_server(self) -> None:
-        self._controller.stop()
+    def _reset_stopped_ui(self) -> None:
+        """Reset all visual controls and status badge to the stopped state."""
         self._current_session = None
         self._render_token()
         self._render_qr(None)
@@ -710,13 +763,22 @@ class ViperLinkApp:
         self._port_entry.configure(state="normal")
         self.apply_status(self._controller.get_status())
 
+    def _stop_server(self) -> None:
+        with self._status_lock:
+            self._pending_status = None
+        self._controller.stop()
+        self._reset_stopped_ui()
+
     def _on_status_from_bg(self, status: StreamStatus) -> None:
+        """Store background status without touching Tk widgets from another thread.
+
+        On macOS Aqua, calling ``root.after`` from a worker thread can deadlock
+        when the main thread is waiting on ``controller.start()``.
+        """
         if self._closed:
             return
-        try:
-            self.root.after(0, lambda s=status: self.apply_status(s))
-        except Exception:
-            pass
+        with self._status_lock:
+            self._pending_status = status
 
     def apply_status(self, status: StreamStatus) -> None:
         """Update UI labels, quality highlight, and floating indicator safely."""
@@ -754,9 +816,14 @@ class ViperLinkApp:
     def _schedule_poll(self) -> None:
         if self._closed:
             return
-        if self._controller.is_running:
+        with self._status_lock:
+            pending = self._pending_status
+            self._pending_status = None
+        if pending is not None:
+            self.apply_status(pending)
+        elif self._controller.is_running:
             self.apply_status(self._controller.get_status())
-        self._poll_after_id = self.root.after(250, self._schedule_poll)
+        self._poll_after_id = self.root.after(150, self._schedule_poll)
 
     def on_close(self) -> None:
         if self._closed:
