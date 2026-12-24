@@ -1,0 +1,60 @@
+# ============================================
+# Python (/desktop)
+# ============================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+.coverage
+htmlcov/
+
+# ============================================
+# Android / Gradle (/android)
+# ============================================
+.gradle/
+**/build/
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.iml
+.kotlin/
+**/src/main/assets/generated/
+
+# ============================================
+# Secrets, keys, and local credentials
+# ============================================
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+keystore.properties
+.env
+.env.*
+google-services.json
+secrets.*
+
+# ============================================
+# IDEs & OS
+# ============================================
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp
+*~
