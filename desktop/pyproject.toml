@@ -19,6 +19,9 @@ dev = [
     "pytest==9.2.0",
 ]
 
+[project.scripts]
+viperlink = "viperlink.__main__:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
