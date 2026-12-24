@@ -1,0 +1,5 @@
+mss==10.2.0
+Pillow==13.0.0
+websockets==17.4
+qrcode==8.3.1
+pytest==9.2.0

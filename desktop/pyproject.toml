@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=75.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "viperlink"
+version = "0.1.0"
+description = "Low-latency local WiFi screen projection server for ViperLink (macOS primary)"
+requires-python = ">=3.11"
+dependencies = [
+    "mss==10.2.0",
+    "Pillow==13.0.0",
+    "websockets==17.4",
+    "qrcode==8.3.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.2.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-ra"
